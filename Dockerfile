@@ -48,8 +48,7 @@ COPY . .
 
 # needed to get the `standalone` dir we expect later
 ENV NEXT_PRIVATE_STANDALONE=true
-#ENV NODE_ENV=production
-ENV NODE_ENV="development"
+ENV NODE_ENV=development
 
 # Next.js collects completely anonymous telemetry data about general usage.
 # Learn more here: https://nextjs.org/telemetry
