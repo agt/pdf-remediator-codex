@@ -13,21 +13,24 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-RUN npm run build
+#RUN npm run build
 
 # Production image, copy all the files and run next
-FROM base AS runner
-WORKDIR /app
+#FROM base AS runner
+#WORKDIR /app
 
-ENV NODE_ENV production
+#ENV NODE_ENV development
 
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
-COPY --from=builder /app/public ./public
+#COPY --from=builder /app/.next/standalone ./
+#COPY --from=builder /app/.next/static ./.next/static
+#COPY --from=builder /app/public ./public
 
 EXPOSE 3000
+
+USER node
 
 ENV PORT 3000
 ENV HOSTNAME 0.0.0.0
 
-CMD ["node", "server.js"]
+#CMD ["node", "server.js"]
+CMD ["npm", "run", "dev" ]
