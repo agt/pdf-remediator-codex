@@ -46,7 +46,7 @@ COPY --from=dependencies /app/node_modules ./node_modules
 # Copy application source code
 COPY . .
 
-npm run build
+RUN npm run build
 
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
