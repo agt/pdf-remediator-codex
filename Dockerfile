@@ -46,7 +46,9 @@ COPY --from=dependencies /app/node_modules ./node_modules
 # Copy application source code
 COPY . .
 
-ENV NODE_ENV=dev
+# needed to get the `standalone` dir we expect later
+ENV NEXT_PRIVATE_STANDALONE=true
+ENV NODE_ENV=production
 
 # Next.js collects completely anonymous telemetry data about general usage.
 # Learn more here: https://nextjs.org/telemetry
