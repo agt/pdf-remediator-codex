@@ -48,7 +48,6 @@ COPY . .
 
 # needed to get the `standalone` dir we expect later
 ENV NEXT_PRIVATE_STANDALONE=true
-ENV NODE_ENV=development
 
 # Next.js collects completely anonymous telemetry data about general usage.
 # Learn more here: https://nextjs.org/telemetry
@@ -80,8 +79,6 @@ FROM node:${NODE_VERSION} AS runner
 # Set working directory
 WORKDIR /app
 
-# Set production environment variables
-ENV NODE_ENV=development
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
