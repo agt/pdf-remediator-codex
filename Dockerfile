@@ -25,7 +25,7 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 
-RUN mkdir /app/.next && chown node /app/.next
+RUN mkdir -p /app/.next && chown -R node /app/.next
 
 EXPOSE 3000
 
