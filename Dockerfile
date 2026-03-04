@@ -10,7 +10,7 @@ ARG NODE_VERSION=24.13.0-slim
 FROM node:${NODE_VERSION} AS dependencies
 
 # Set working directory
-WORKDIR /app
+WORKDIR /workspace
 
 # Copy package-related files first to leverage Docker's caching mechanism
 COPY package.json yarn.lock* package-lock.json* pnpm-lock.yaml* .npmrc* ./
@@ -36,10 +36,10 @@ RUN --mount=type=cache,target=/root/.npm \
 FROM node:${NODE_VERSION} AS builder
 
 # Set working directory
-WORKDIR /app
+WORKDIR /workspace
 
 # Copy project dependencies from dependencies stage
-COPY --from=dependencies /app/node_modules ./node_modules
+COPY --from=dependencies /workspace/node_modules ./node_modules
 
 # Copy application source code
 COPY . .
@@ -53,7 +53,7 @@ ENV NODE_ENV=production
 
 # Build Next.js application
 # If you want to speed up Docker rebuilds, you can cache the build artifacts
-# by adding: --mount=type=cache,target=/app/.next/cache
+# by adding: --mount=type=cache,target=/workspace/.next/cache
 # This caches the .next/cache directory across builds, but it also prevents
 # .next/cache/fetch-cache from being included in the final image, meaning
 # cached fetch responses from the build won't be available at runtime.
@@ -74,7 +74,7 @@ RUN if [ -f package-lock.json ]; then \
 FROM node:${NODE_VERSION} AS runner
 
 # Set working directory
-WORKDIR /app
+WORKDIR /workspace
 
 # Set production environment variables
 ENV NODE_ENV=production
@@ -87,7 +87,7 @@ ENV HOSTNAME="0.0.0.0"
 # ENV NEXT_TELEMETRY_DISABLED=1
 
 # Copy production assets
-COPY --from=builder --chown=node:node /app/public ./public
+COPY --from=builder --chown=node:node /workspace/public ./public
 
 # Set the correct permission for prerender cache
 RUN mkdir .next
@@ -95,12 +95,12 @@ RUN chown node:node .next
 
 # Automatically leverage output traces to reduce image size
 # https://nextjs.org/docs/advanced-features/output-file-tracing
-COPY --from=builder --chown=node:node /app/.next/standalone ./
-COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+COPY --from=builder --chown=node:node /workspace/.next/standalone ./
+COPY --from=builder --chown=node:node /workspace/.next/static ./.next/static
 
 # If you want to persist the fetch cache generated during the build so that
 # cached responses are available immediately on startup, uncomment this line:
-COPY --from=builder --chown=node:node /app/.next/cache ./.next/cache
+COPY --from=builder --chown=node:node /workspace/.next/cache ./.next/cache
 
 # Switch to non-root user for security best practices
 USER node
