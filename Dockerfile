@@ -13,12 +13,15 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
+ENV NEXT_PRIVATE_STANDALONE=true
+
 RUN npm run build
 
 # Production image, copy all the files and run next
 FROM base AS runner
 WORKDIR /app
 
+ENV NEXT_PRIVATE_STANDALONE=true
 ENV NODE_ENV development
 
 COPY --from=builder /app/.next/standalone ./
