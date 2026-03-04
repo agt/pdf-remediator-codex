@@ -24,7 +24,7 @@ FROM base AS runner
 WORKDIR /app
 
 ENV NEXT_PRIVATE_STANDALONE=true
-ENV NODE_ENV development
+ENV NODE_ENV production
 
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
