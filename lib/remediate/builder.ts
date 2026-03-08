@@ -47,6 +47,12 @@ interface TaggedBinding {
   mcid: number;
 }
 
+interface PdfPageWithFontDictionary {
+  node: {
+    newFontDictionary: (prefix: string, ref: unknown) => PDFName;
+  };
+}
+
 function sanitizeTextForFont(font: Awaited<ReturnType<PDFDocument['embedFont']>>, text: string): string {
   let sanitized = '';
 
@@ -187,7 +193,7 @@ function resolveTaggedLayerItems(
 
 function beginMarkedContentSequence(tag: string, mcid: number, context: PDFDocument['context']): PDFOperator {
   const props = context.obj({ MCID: PDFNumber.of(mcid) }) as PDFDict;
-  return PDFOperator.of(PDFOperatorNames.BeginMarkedContentSequence, [PDFName.of(tag), props as any]);
+  return PDFOperator.of(PDFOperatorNames.BeginMarkedContentSequence, [PDFName.of(tag), props as unknown as PDFName]);
 }
 
 async function embedTaggedInvisibleTextLayer(
@@ -205,7 +211,7 @@ async function embedTaggedInvisibleTextLayer(
   function fontResourceForPage(pageNumber: number, page: (typeof pages)[number]): PDFName {
     const existing = fontKeyByPage.get(pageNumber);
     if (existing) return existing;
-    const key = (page as any).node.newFontDictionary('F', font.ref) as PDFName;
+    const key = (page as unknown as PdfPageWithFontDictionary).node.newFontDictionary('F', font.ref);
     fontKeyByPage.set(pageNumber, key);
     return key;
   }
@@ -408,12 +414,19 @@ export async function buildRemediatedPdf(
         : {})
   };
 
+  const loadableSourceBytes =
+    sourceBytes instanceof Uint8Array
+      ? sourceBytes.slice()
+      : sourceBytes instanceof ArrayBuffer
+        ? sourceBytes.slice(0)
+        : undefined;
+
   const pdf =
-    sourceBytes instanceof Uint8Array || sourceBytes instanceof ArrayBuffer
-      ? await PDFDocument.load(sourceBytes, { updateMetadata: false, ignoreEncryption: true })
+    loadableSourceBytes instanceof Uint8Array || loadableSourceBytes instanceof ArrayBuffer
+      ? await PDFDocument.load(loadableSourceBytes, { updateMetadata: false, ignoreEncryption: true })
       : await PDFDocument.create();
 
-  if (!sourceBytes) {
+  if (!loadableSourceBytes) {
     const helvetica = await pdf.embedFont(StandardFonts.Helvetica);
     const timesRoman = await pdf.embedFont(StandardFonts.TimesRoman);
     const courier = await pdf.embedFont(StandardFonts.Courier);
@@ -438,7 +451,7 @@ export async function buildRemediatedPdf(
     }
   }
 
-  if (sourceBytes && options.addInvisibleTextLayer) {
+  if (loadableSourceBytes && options.addInvisibleTextLayer) {
     const taggedItems = resolveTaggedLayerItems(parsed, plan, true);
     const bindings = await embedTaggedInvisibleTextLayer(pdf, taggedItems);
     if (bindings.length > 0) {

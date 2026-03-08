@@ -1,6 +1,7 @@
 'use client';
 
 import { buildManualNextSteps } from '@/lib/report/next-steps';
+import { hasPendingManualReviewChanges } from '@/lib/report/manual-review';
 import { useAppStore } from '@/stores/app-store';
 
 const badgeClass: Record<'high' | 'medium' | 'low', string> = {
@@ -23,7 +24,8 @@ export function NextStepsPanel({ fileId }: { fileId: string }) {
     verapdfResult: file?.verapdfResult,
     remediationStopReason: file?.remediationStopReason,
     remediationMode: file?.remediationMode,
-    sourceType: file?.sourceType
+    sourceType: file?.sourceType,
+    pendingManualReview: hasPendingManualReviewChanges(file)
   });
 
   return (
@@ -34,7 +36,10 @@ export function NextStepsPanel({ fileId }: { fileId: string }) {
           Use this checklist to finish manual fixes after automated remediation.
         </p>
         <p className="mt-1 text-sm text-[var(--ucsd-text)]">
-          Automated Check Score is this app&apos;s ruleset. veraPDF status is an independent check against the PDF/UA standard (PDF/UA means &quot;Universal Accessibility&quot;).
+          This app is the first-pass remediation workflow. Complete final tag editing and a desktop validation pass in Acrobat or PAC before publishing.
+        </p>
+        <p className="mt-1 text-sm text-[var(--ucsd-text)]">
+          The automated baseline is this app&apos;s ruleset. veraPDF is an independent check against the PDF/UA standard (PDF/UA means &quot;Universal Accessibility&quot;).
         </p>
       </div>
 

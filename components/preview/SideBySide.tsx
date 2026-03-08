@@ -1,19 +1,16 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useAppStore } from '@/stores/app-store';
+import { PdfRegionThumbnail } from '@/components/report/PdfRegionThumbnail';
 import { computeDisplayedAutomatedScore } from '@/lib/report/display-score';
+import { useAppStore } from '@/stores/app-store';
+
+type PreviewVariant = 'original' | 'remediated';
 
 function formatBytes(byteLength: number): string {
   if (byteLength < 1024) return `${byteLength} B`;
   if (byteLength < 1024 * 1024) return `${(byteLength / 1024).toFixed(1)} KB`;
   return `${(byteLength / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function hashToHex(hash: ArrayBuffer): string {
-  return Array.from(new Uint8Array(hash))
-    .map((value) => value.toString(16).padStart(2, '0'))
-    .join('');
 }
 
 function scoreValue(score: number | undefined): string {
@@ -28,118 +25,62 @@ function scoreTone(score: number | undefined): string {
   return 'text-red-700';
 }
 
-function PdfPreviewPane({
+function useBlobUrl(bytes?: ArrayBuffer) {
+  return useMemo(() => {
+    if (!bytes) return null;
+    return URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  }, [bytes]);
+}
+
+function DocumentSelectorCard({
   title,
-  bytes,
-  fileName,
   score,
-  downloadLabel
+  bytes,
+  active,
+  onSelect
 }: {
   title: string;
-  bytes?: ArrayBuffer;
-  fileName: string;
   score?: number;
-  downloadLabel: string;
+  bytes?: ArrayBuffer;
+  active: boolean;
+  onSelect: () => void;
 }) {
-  const blobUrl = useMemo(() => {
-    if (!bytes) return null;
-    const blob = new Blob([bytes], { type: 'application/pdf' });
-    return URL.createObjectURL(blob);
-  }, [bytes]);
-  const [sha256, setSha256] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    if (!bytes) {
-      setSha256(null);
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    if (typeof crypto === 'undefined' || !crypto.subtle) {
-      setSha256('unavailable in this browser');
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    setSha256(null);
-    crypto.subtle
-      .digest('SHA-256', bytes.slice(0))
-      .then((hash) => {
-        if (!cancelled) setSha256(hashToHex(hash));
-      })
-      .catch(() => {
-        if (!cancelled) setSha256('failed to compute');
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [bytes]);
-
-  useEffect(() => {
-    return () => {
-      if (blobUrl) {
-        URL.revokeObjectURL(blobUrl);
-      }
-    };
-  }, [blobUrl]);
-
-  if (!bytes) {
-    return (
-      <div className="rounded border border-[rgba(24,43,73,0.2)] bg-white p-4 text-sm text-[var(--ucsd-text)]">
-        <p className="text-2xl font-semibold leading-tight text-[var(--ucsd-navy)]">{title}</p>
-        <div className="mt-3 rounded-md bg-[rgba(0,98,155,0.08)] px-3 py-2">
-          <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--ucsd-text)]">Automated Check Score</p>
-          <p className={`mt-1 text-3xl font-bold leading-none ${scoreTone(score)}`}>{scoreValue(score)}</p>
-        </div>
-        <p className="mt-2">
-          This preview is unavailable right now. Upload/process the file in this browser session, then open Compare again.
-        </p>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-3 rounded border border-[rgba(24,43,73,0.2)] bg-white p-4 shadow-sm">
-      <div>
-        <p className="text-2xl font-semibold leading-tight text-[var(--ucsd-navy)]">{title}</p>
-        <div className="mt-3 rounded-md bg-[rgba(0,98,155,0.08)] px-3 py-2">
-          <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--ucsd-text)]">Automated Check Score</p>
-          <p className={`mt-1 text-3xl font-bold leading-none ${scoreTone(score)}`}>{scoreValue(score)}</p>
-        </div>
-        <details className="mt-1 text-xs text-[var(--ucsd-text)]">
-          <summary className="cursor-pointer select-none">Advanced details</summary>
-          <p className="mt-1">File size: {formatBytes(bytes.byteLength)}</p>
-          <p>
-            SHA-256: <span className="break-all font-mono text-[11px]">{sha256 ?? 'calculating...'}</span>
-          </p>
-        </details>
-      </div>
-      <iframe
-        src={blobUrl ?? undefined}
-        title={title}
-        className="h-[70vh] w-full rounded border border-[rgba(24,43,73,0.2)]"
-      />
-      <a
-        href={blobUrl ?? undefined}
-        download={fileName}
-        target="_blank"
-        rel="noreferrer"
-        className="inline-block text-sm text-[var(--ucsd-blue)] hover:underline"
+    <article
+      className={`rounded border p-3 shadow-sm transition ${
+        active ? 'border-[var(--ucsd-blue)] bg-[rgba(0,98,155,0.06)]' : 'border-[rgba(24,43,73,0.15)] bg-white'
+      }`}
+    >
+      <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--ucsd-text)]">{title}</p>
+      <p className={`mt-2 text-2xl font-bold ${scoreTone(score)}`}>{scoreValue(score)}</p>
+      <p className="mt-1 text-sm text-[var(--ucsd-text)]">
+        {bytes ? `File size: ${formatBytes(bytes.byteLength)}` : 'Preview unavailable in this browser session.'}
+      </p>
+      <button
+        type="button"
+        onClick={onSelect}
+        className={`mt-3 inline-flex items-center rounded-md px-3 py-2 text-sm font-medium transition ${
+          active
+            ? 'bg-[var(--ucsd-blue)] text-white hover:bg-[var(--ucsd-navy)]'
+            : 'border border-[rgba(24,43,73,0.25)] text-[var(--ucsd-text)] hover:bg-slate-50'
+        }`}
       >
-        {downloadLabel}
-      </a>
-    </div>
+        {active ? 'Viewing this document' : 'Review this document'}
+      </button>
+    </article>
   );
 }
 
 export function SideBySide({ fileId }: { fileId: string }) {
-  const file = useAppStore((s) => s.files.find((entry) => entry.id === fileId));
+  const file = useAppStore((state) => state.files.find((entry) => entry.id === fileId));
+  const previewFocus = useAppStore((state) => state.previewFocusByFileId[fileId]);
+  const setPreviewFocus = useAppStore((state) => state.setPreviewFocus);
+  const [selectedVariant, setSelectedVariant] = useState<PreviewVariant>('remediated');
   const [isMounted, setIsMounted] = useState(false);
+
+  const originalBlobUrl = useBlobUrl(file?.uploadedBytes);
+  const remediatedBlobUrl = useBlobUrl(file?.remediatedBytes);
+
   const originalScore = computeDisplayedAutomatedScore({
     auditResult: file?.auditResult,
     variant: 'original'
@@ -154,26 +95,150 @@ export function SideBySide({ fileId }: { fileId: string }) {
     setIsMounted(true);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (originalBlobUrl) URL.revokeObjectURL(originalBlobUrl);
+      if (remediatedBlobUrl) URL.revokeObjectURL(remediatedBlobUrl);
+    };
+  }, [originalBlobUrl, remediatedBlobUrl]);
+
+  useEffect(() => {
+    if (!previewFocus?.variant) return;
+    setSelectedVariant(previewFocus.variant);
+  }, [previewFocus?.variant]);
+
   if (!isMounted) {
     return null;
   }
 
+  const activeVariant: PreviewVariant =
+    selectedVariant === 'remediated' && !file?.remediatedBytes ? 'original' : selectedVariant;
+  const activeTitle = activeVariant === 'remediated' ? 'Updated document review viewer' : 'Uploaded document review viewer';
+  const activeBytes = activeVariant === 'remediated' ? file?.remediatedBytes : file?.uploadedBytes;
+  const activeBlobUrl = activeVariant === 'remediated' ? remediatedBlobUrl : originalBlobUrl;
+  const activeScore = activeVariant === 'remediated' ? remediatedScore : originalScore;
+  const activeFileName =
+    activeVariant === 'remediated' ? (file ? `remediated-${file.name}` : 'remediated.pdf') : file?.name ?? 'original.pdf';
+  const pageFocus = previewFocus && previewFocus.variant === activeVariant ? previewFocus.page : undefined;
+  const iframeSrc = activeBlobUrl ? (pageFocus ? `${activeBlobUrl}#page=${pageFocus}` : activeBlobUrl) : undefined;
+
   return (
-    <section className="grid gap-4 md:grid-cols-2">
-      <PdfPreviewPane
-        title="Original preview"
-        bytes={file?.uploadedBytes}
-        fileName={file?.name ?? 'original.pdf'}
-        score={originalScore}
-        downloadLabel="Open or download original PDF"
-      />
-      <PdfPreviewPane
-        title="Remediated preview"
-        bytes={file?.remediatedBytes}
-        fileName={file ? `remediated-${file.name}` : 'remediated.pdf'}
-        score={remediatedScore}
-        downloadLabel="Open or download remediated PDF"
-      />
+    <section className="space-y-4">
+      <div>
+        <h3>Reference viewer</h3>
+        <p className="mt-1 text-sm text-[var(--ucsd-text)]">
+          Review one document at a time, switch between the uploaded and updated PDF, and use focused findings to jump to the relevant page.
+        </p>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <DocumentSelectorCard
+          title="Uploaded PDF"
+          score={originalScore}
+          bytes={file?.uploadedBytes}
+          active={activeVariant === 'original'}
+          onSelect={() => setSelectedVariant('original')}
+        />
+        <DocumentSelectorCard
+          title="Updated PDF"
+          score={remediatedScore}
+          bytes={file?.remediatedBytes}
+          active={activeVariant === 'remediated'}
+          onSelect={() => setSelectedVariant('remediated')}
+        />
+      </div>
+
+      <article className="space-y-3 rounded border border-[rgba(24,43,73,0.2)] bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <p className="text-2xl font-semibold leading-tight text-[var(--ucsd-navy)]">{activeTitle}</p>
+            <div className="mt-3 rounded-md bg-[rgba(0,98,155,0.08)] px-3 py-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-[var(--ucsd-text)]">Automated baseline</p>
+              <p className={`mt-1 text-3xl font-bold leading-none ${scoreTone(activeScore)}`}>{scoreValue(activeScore)}</p>
+            </div>
+            <p className="mt-2 text-sm text-[var(--ucsd-text)]">
+              Accessibility fixes often do not change visible rendering. Use this viewer to confirm page context while reviewing findings and manual edits.
+            </p>
+            {previewFocus && previewFocus.variant === activeVariant ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded border border-[rgba(0,98,155,0.15)] bg-[rgba(0,98,155,0.06)] px-3 py-2 text-sm text-[var(--ucsd-text)]">
+                <span>
+                  Focused item: {previewFocus.label} on page {previewFocus.page}
+                </span>
+                {previewFocus.detail ? <span className="text-xs">{previewFocus.detail}</span> : null}
+                <button
+                  type="button"
+                  onClick={() => setPreviewFocus(fileId, undefined)}
+                  className="rounded-md border border-[rgba(24,43,73,0.2)] bg-white px-2 py-1 text-xs font-medium hover:bg-slate-50"
+                >
+                  Clear focus
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={activeBlobUrl ?? undefined}
+              download={activeFileName}
+              className={`inline-flex items-center rounded-md px-4 py-2 text-sm font-medium transition ${
+                activeBlobUrl
+                  ? 'bg-[var(--ucsd-blue)] text-white hover:bg-[var(--ucsd-navy)]'
+                  : 'pointer-events-none bg-gray-300 text-white'
+              }`}
+              aria-disabled={!activeBlobUrl}
+            >
+              Download this PDF
+            </a>
+            <a
+              href={iframeSrc}
+              target="_blank"
+              rel="noreferrer"
+              className={`inline-flex items-center rounded-md border px-4 py-2 text-sm font-medium transition ${
+                activeBlobUrl
+                  ? 'border-[rgba(24,43,73,0.25)] text-[var(--ucsd-text)] hover:bg-slate-50'
+                  : 'pointer-events-none border-gray-300 text-gray-400'
+              }`}
+              aria-disabled={!activeBlobUrl}
+            >
+              Open in new tab
+            </a>
+          </div>
+        </div>
+
+        {previewFocus?.bounds && previewFocus.variant === activeVariant && activeBytes ? (
+          <div className="grid gap-3 lg:grid-cols-[240px_minmax(0,1fr)]">
+            <PdfRegionThumbnail
+              bytes={activeBytes}
+              page={previewFocus.page}
+              bounds={previewFocus.bounds}
+              label={previewFocus.label}
+            />
+            <div className="rounded border border-[rgba(24,43,73,0.12)] bg-slate-50 p-3 text-sm text-[var(--ucsd-text)]">
+              <p className="font-medium text-[var(--ucsd-navy)]">{previewFocus.label}</p>
+              <p className="mt-1">The main viewer below is opened to page {previewFocus.page} for this focused item.</p>
+              {previewFocus.detail ? <p className="mt-1">{previewFocus.detail}</p> : null}
+              {previewFocus.bounds ? (
+                <p className="mt-1 text-xs">
+                  Bounds: x {Math.round(previewFocus.bounds.x)}, y {Math.round(previewFocus.bounds.y)}, w{' '}
+                  {Math.round(previewFocus.bounds.width)}, h {Math.round(previewFocus.bounds.height)}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {!activeBlobUrl ? (
+          <div className="rounded border border-[rgba(24,43,73,0.15)] bg-slate-50 p-4 text-sm text-[var(--ucsd-text)]">
+            This preview is unavailable right now. Upload or process the file in this browser session, then open Compare again.
+          </div>
+        ) : (
+          <iframe
+            src={iframeSrc}
+            title={activeTitle}
+            className="h-[78vh] w-full rounded border border-[rgba(24,43,73,0.2)]"
+          />
+        )}
+      </article>
     </section>
   );
 }
