@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { normalizeVerapdfPayload } from '@/lib/verapdf/normalize';
 import { rateLimit } from '@/lib/rate-limit';
 import type { VerapdfResult } from '@/lib/verapdf/types';
+import { logRequest, logTrace, newTraceId, jsonByteLength } from '@/lib/logger';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -95,7 +96,7 @@ async function probeVerapdf(serviceUrl: string): Promise<boolean> {
 }
 
 export async function GET() {
-  const profile = getConfiguredProfile();
+  const profile  = getConfiguredProfile();
   const resolved = resolveServiceUrl();
   const serviceUrl = resolved.url;
 
@@ -134,108 +135,150 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-  const rl = rateLimit(ip, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
-  if (!rl.allowed) {
-    return NextResponse.json(
-      { error: 'Too many requests. Please try again later.' },
-      { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
-    );
+  const traceId = newTraceId();
+  const ip        = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const referer   = request.headers.get('referer')    ?? '-';
+  const userAgent = request.headers.get('user-agent') ?? '-';
+  const path      = new URL(request.url).pathname;
+
+  // Tracks the final status + byte count so the Combined Log entry is always written.
+  let responseStatus = 500;
+  let responseBytes  = 0;
+
+  function respond(response: NextResponse | Response, bytes: number): Response {
+    responseStatus = response.status;
+    responseBytes  = bytes;
+    return response;
   }
 
-  const resolved = resolveServiceUrl();
-  const serviceUrl = resolved.url;
-  if (!serviceUrl) {
-    return NextResponse.json(
-      {
-        attempted: false,
-        reason: notConfiguredReason()
-      },
-      { status: 503 }
-    );
-  }
-
-  const formData = await request.formData().catch(() => null);
-  const file = formData?.get('file');
-
-  if (!(file instanceof File)) {
-    return NextResponse.json({ error: 'Expected multipart field "file".' }, { status: 400 });
-  }
-
-  const fileName = file.name?.trim() || 'document.pdf';
-  if (!fileName.toLowerCase().endsWith('.pdf')) {
-    return NextResponse.json({ error: 'Only PDF uploads are supported for veraPDF verification.' }, { status: 400 });
-  }
-
-  const profile = getConfiguredProfile();
-  let upstreamUrl: string;
-  try {
-    upstreamUrl = resolveValidationUrl(serviceUrl, profile);
-  } catch {
-    return NextResponse.json({ error: 'Invalid VERAPDF_SERVICE_URL configuration.' }, { status: 500 });
-  }
-
-  const upstreamForm = new FormData();
-  upstreamForm.append('file', file, fileName);
-
-  const headers = new Headers({
-    Accept: 'application/json'
-  });
-  if (process.env.VERAPDF_SERVICE_TOKEN) {
-    headers.set('Authorization', `Bearer ${process.env.VERAPDF_SERVICE_TOKEN}`);
-  }
-  if (process.env.VERAPDF_SERVICE_API_KEY) {
-    headers.set('x-api-key', process.env.VERAPDF_SERVICE_API_KEY);
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), getConfiguredTimeoutMs());
+  logTrace(traceId, 'vera.request.received', { ip, path });
 
   try {
-    const upstream = await fetch(upstreamUrl, {
-      method: 'POST',
-      body: upstreamForm,
-      headers,
-      signal: controller.signal,
-      cache: 'no-store'
-    });
-
-    if (!upstream.ok) {
-      const message = await upstream.text().catch(() => '');
-      return NextResponse.json(
-        {
-          error: `veraPDF backend failed with status ${upstream.status}.`,
-          ...(process.env.NODE_ENV === 'development' ? { detail: message.slice(0, 500) } : {})
-        },
-        { status: upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502 }
+    const rl = rateLimit(ip, RATE_LIMIT_MAX, RATE_LIMIT_WINDOW_MS);
+    if (!rl.allowed) {
+      const body = { error: 'Too many requests. Please try again later.' };
+      logTrace(traceId, 'vera.rate_limited', { ip });
+      return respond(
+        NextResponse.json(body, { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }),
+        jsonByteLength(body)
       );
     }
 
-    const contentType = upstream.headers.get('content-type') ?? '';
-    const reportPayload = await upstream.text();
-    const normalized = normalizeVerapdfPayload(reportPayload, contentType);
-
-    const result: VerapdfResult = {
-      attempted: true,
-      ...normalized
-    };
-
-    if (result.compliant === undefined && !result.reason) {
-      result.reason = 'veraPDF response did not include a compliance verdict.';
+    const resolved   = resolveServiceUrl();
+    const serviceUrl = resolved.url;
+    if (!serviceUrl) {
+      const body = { attempted: false, reason: notConfiguredReason() };
+      logTrace(traceId, 'vera.not_configured');
+      return respond(NextResponse.json(body, { status: 503 }), jsonByteLength(body));
     }
 
-    return NextResponse.json(result, {
-      status: 200,
-      headers: {
-        'cache-control': 'no-store'
-      }
+    const formData = await request.formData().catch(() => null);
+    const file     = formData?.get('file');
+
+    if (!(file instanceof File)) {
+      const body = { error: 'Expected multipart field "file".' };
+      return respond(NextResponse.json(body, { status: 400 }), jsonByteLength(body));
+    }
+
+    const fileName = file.name?.trim() || 'document.pdf';
+    if (!fileName.toLowerCase().endsWith('.pdf')) {
+      const body = { error: 'Only PDF uploads are supported for veraPDF verification.' };
+      return respond(NextResponse.json(body, { status: 400 }), jsonByteLength(body));
+    }
+
+    const profile = getConfiguredProfile();
+    let upstreamUrl: string;
+    try {
+      upstreamUrl = resolveValidationUrl(serviceUrl, profile);
+    } catch {
+      const body = { error: 'Invalid VERAPDF_SERVICE_URL configuration.' };
+      return respond(NextResponse.json(body, { status: 500 }), jsonByteLength(body));
+    }
+
+    logTrace(traceId, 'vera.upstream.request', {
+      url:       upstreamUrl,
+      profile,
+      fileBytes: file.size,
+      fileName
     });
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      return NextResponse.json({ attempted: true, reason: 'veraPDF request timed out.' }, { status: 504 });
+
+    const upstreamForm = new FormData();
+    upstreamForm.append('file', file, fileName);
+
+    const headers = new Headers({ Accept: 'application/json' });
+    if (process.env.VERAPDF_SERVICE_TOKEN) {
+      headers.set('Authorization', `Bearer ${process.env.VERAPDF_SERVICE_TOKEN}`);
     }
-    return NextResponse.json(
-      {
+    if (process.env.VERAPDF_SERVICE_API_KEY) {
+      headers.set('x-api-key', process.env.VERAPDF_SERVICE_API_KEY);
+    }
+
+    const timeoutMs  = getConfiguredTimeoutMs();
+    const controller = new AbortController();
+    const timer      = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const upstream = await fetch(upstreamUrl, {
+        method: 'POST',
+        body:   upstreamForm,
+        headers,
+        signal: controller.signal,
+        cache:  'no-store'
+      });
+
+      if (!upstream.ok) {
+        const message = await upstream.text().catch(() => '');
+        logTrace(traceId, 'vera.upstream.error', { status: upstream.status });
+        const body = {
+          error: `veraPDF backend failed with status ${upstream.status}.`,
+          ...(process.env.NODE_ENV === 'development' ? { detail: message.slice(0, 500) } : {})
+        };
+        return respond(
+          NextResponse.json(body, {
+            status: upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502
+          }),
+          jsonByteLength(body)
+        );
+      }
+
+      const contentType   = upstream.headers.get('content-type') ?? '';
+      const reportPayload = await upstream.text();
+      const normalized    = normalizeVerapdfPayload(reportPayload, contentType);
+
+      const result: VerapdfResult = {
+        attempted: true,
+        ...normalized
+      };
+
+      if (result.compliant === undefined && !result.reason) {
+        result.reason = 'veraPDF response did not include a compliance verdict.';
+      }
+
+      logTrace(traceId, 'vera.upstream.response', {
+        status:        upstream.status,
+        profile:       result.profile ?? profile,
+        compliant:     result.compliant,
+        passedRules:   result.summary?.passedRules,
+        failedRules:   result.summary?.failedRules,
+        passedChecks:  result.summary?.passedChecks,
+        failedChecks:  result.summary?.failedChecks,
+        responseBytes: Buffer.byteLength(reportPayload, 'utf8')
+      });
+
+      return respond(
+        NextResponse.json(result, {
+          status: 200,
+          headers: { 'cache-control': 'no-store' }
+        }),
+        jsonByteLength(result)
+      );
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        const body = { attempted: true, reason: 'veraPDF request timed out.' };
+        logTrace(traceId, 'vera.upstream.timeout', { timeoutMs });
+        return respond(NextResponse.json(body, { status: 504 }), jsonByteLength(body));
+      }
+      const body = {
         attempted: true,
         reason:
           resolved.source === 'dev-default'
@@ -244,10 +287,23 @@ export async function POST(request: NextRequest) {
         ...(process.env.NODE_ENV === 'development'
           ? { detail: error instanceof Error ? error.message : 'Unknown error' }
           : {})
-      },
-      { status: 502 }
-    );
+      };
+      logTrace(traceId, 'vera.upstream.unreachable', {
+        error: error instanceof Error ? error.message : 'unknown'
+      });
+      return respond(NextResponse.json(body, { status: 502 }), jsonByteLength(body));
+    } finally {
+      clearTimeout(timer);
+    }
   } finally {
-    clearTimeout(timer);
+    logRequest({
+      ip,
+      method:        'POST',
+      path,
+      status:        responseStatus,
+      responseBytes,
+      referer,
+      userAgent
+    });
   }
 }
